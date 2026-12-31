@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SolShield VN — Solana Token-2022, Wallet &amp; Tx Pre-Flight Auditor</title>
+  <meta name="description" content="Zero-dependency browser-native Solana security telemetry: binary Token-2022 TLV parser, Wallet Rent-Lock & Delegate auditor, Versioned v0 CPI decoder, and Solana Pay QR Devnet Lab." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2L4 5.5v6.2c0 5.1 3.4 9.7 8 10.8 4.6-1.1 8-5.7 8-10.8V5.5L12 2z" />
+            <path d="M8.5 11.5h7M9.5 14.8h5M9.5 8.2h5" />
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title">
+            SolShield VN
+            <span class="brand-badge">WINTER CHALLENGE</span>
+          </div>
+          <div class="brand-sub" data-i18n="brandSub">Công Cụ Soi Bảo Mật On-Chain Solana · STVN Winter Challenge</div>
+        </div>
+      </div>
+
+      <div class="topbar-controls">
+        <div class="seg" role="group" aria-label="Solana Cluster">
+          <button id="btn-net-mainnet" class="active" data-i18n="netMainnet">Mainnet-Beta</button>
+          <button id="btn-net-devnet" data-i18n="netDevnet">Devnet</button>
+        </div>
+
+        <button id="btn-rpc-modal" class="pill-btn" title="Configure Solana RPC">
+          <span id="rpc-dot" class="dot"></span>
+          <span id="rpc-status-text" class="mono">PublicNode</span>
+        </button>
+
+        <div class="seg" role="group" aria-label="Language">
+          <button id="btn-lang-vi" class="active">VI</button>
+          <button id="btn-lang-en">EN</button>
+        </div>
+
+        <button id="btn-connect-wallet" class="pill-btn primary" data-i18n="connectWallet">Kết nối ví</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="shell">
+    <nav class="mode-rail" role="tablist">
+      <button class="mode-tab active" data-tab="token" role="tab">
+        <span class="tab-num">01</span>
+        <span data-i18n="tabToken">Soi Token-2022</span>
+      </button>
+      <button class="mode-tab" data-tab="wallet" role="tab">
+        <span class="tab-num">02</span>
+        <span data-i18n="tabWallet">Quét Ví &amp; Rent</span>
+      </button>
+      <button class="mode-tab" data-tab="tx" role="tab">
+        <span class="tab-num">03</span>
+        <span data-i18n="tabTx">Giải Mã Tx / CPI</span>
+      </button>
+      <button class="mode-tab" data-tab="pay" role="tab">
+        <span class="tab-num">04</span>
+        <span data-i18n="tabPay">Solana Pay &amp; Devnet</span>
+      </button>
+      <button class="mode-tab" data-tab="notes" role="tab">
+        <span class="tab-num">05</span>
+        <span data-i18n="tabNotes">Nhật Ký Builder</span>
+      </button>
+    </nav>
+
+    <div id="global-toast" class="alert info hidden"></div>
+
+    <!-- TAB 1: TOKEN-2022 X-RAY -->
+    <section id="panel-token" class="tab-view">
+      <div class="instrument-head">
+        <div>
+          <div class="eyebrow" data-i18n="tokenEyebrow">MÁY QUÉT NHỊ PHÂN SPL &amp; TOKEN-2022 TLV</div>
+          <h1 class="instrument-title" data-i18n="tokenTitle">Kiểm tra rủi ro Mint, Authority &amp; Token Extensions theo thời gian thực</h1>
+          <p class="instrument-desc" data-i18n="tokenDesc">Giải mã trực tiếp raw binary on-chain (82 byte gốc + vùng TLV từ byte 166) để phát hiện PermanentDelegate, TransferFee, Freeze Authority và độ tập trung Top 10 ví.</p>
+        </div>
+      </div>
+
+      <div class="query-box">
+        <div class="input-row">
+          <input id="input-mint" class="text-input" type="text" spellcheck="false" autocomplete="off" />
+          <button id="btn-scan-mint" class="action-btn" data-i18n="btnScanToken">Quét Token</button>
+        </div>
+        <div id="mint-presets" class="presets-row"></div>
+      </div>
+
+      <div id="token-loading" class="loading-banner hidden">
+        <span class="spinner"></span>
+        <span data-i18n="loading">Đang truy vấn dữ liệu trực tiếp từ Solana RPC...</span>
+      </div>
+      <div id="token-error" class="alert error hidden"></div>
+      <div id="token-result"></div>
+    </section>
+
+    <!-- TAB 2: WALLET HYGIENE & RENT RECLAIM -->
+    <section id="panel-wallet" class="tab-view hidden">
+      <div class="instrument-head">
+        <div>
+          <div class="eyebrow" data-i18n="walletEyebrow">RÀ SOÁT VỆ SINH VÍ &amp; THU HỒI SOL KHÓA RENT</div>
+          <h1 class="instrument-title" data-i18n="walletTitle">Phát hiện Delegate nguy hiểm &amp; tính chính xác SOL kẹt trong ví rỗng</h1>
+          <p class="instrument-desc" data-i18n="walletDesc">Quét song song cả SPL Token Classic lẫn Token-2022 để tìm quyền ủy thác (delegate) còn sót và các tài khoản token số dư = 0 đang khóa 0.00203928 SOL/ví.</p>
+        </div>
+      </div>
+
+      <div class="query-box">
+        <div class="input-row">
+          <input id="input-wallet" class="text-input" type="text" spellcheck="false" autocomplete="off" />
+          <button id="btn-scan-wallet" class="action-btn" data-i18n="btnScanWallet">Quét Ví Ngay</button>
+        </div>
+        <div id="wallet-presets" class="presets-row"></div>
+      </div>
+
+      <div id="wallet-loading" class="loading-banner hidden">
+        <span class="spinner"></span>
+        <span data-i18n="loading">Đang truy vấn dữ liệu trực tiếp từ Solana RPC...</span>
+      </div>
+      <div id="wallet-error" class="alert error hidden"></div>
+      <div id="wallet-result"></div>
+    </section>
+
+    <!-- TAB 3: TX PRE-FLIGHT & CPI DECODER -->
+    <section id="panel-tx" class="tab-view hidden">
+      <div class="instrument-head">
+        <div>
+          <div class="eyebrow" data-i18n="txEyebrow">GIẢI MÃ GIAO DỊCH VERSIONED V0, COMPUTE BUDGET &amp; CPI</div>
+          <h1 class="instrument-title" data-i18n="txTitle">Đọc rõ dòng tiền ra/vào, Priority Fee và cây gọi lệnh nội bộ</h1>
+          <p class="instrument-desc" data-i18n="txDesc">Hỗ trợ đầy đủ Versioned Transaction v0 (kể cả Address Lookup Table) — tự bóc tách ComputeBudget microLamports/CU, chênh lệch số dư SOL/SPL và toàn bộ Inner CPI.</p>
+        </div>
+      </div>
+
+      <div class="query-box">
+        <div class="input-row">
+          <input id="input-tx" class="text-input" type="text" spellcheck="false" autocomplete="off" />
+          <button id="btn-decode-tx" class="action-btn" data-i18n="btnDecodeTx">Giải Mã Tx</button>
+          <button id="btn-live-txs" class="action-btn secondary" data-i18n="btnLiveFeed">Lấy 5 giao dịch mới nhất</button>
+        </div>
+        <div id="tx-live-list" class="presets-row"></div>
+      </div>
+
+      <div id="tx-loading" class="loading-banner hidden">
+        <span class="spinner"></span>
+        <span data-i18n="loading">Đang truy vấn dữ liệu trực tiếp từ Solana RPC...</span>
+      </div>
+      <div id="tx-error" class="alert error hidden"></div>
+      <div id="tx-result"></div>
+    </section>
+
+    <!-- TAB 4: SOLANA PAY QR & DEVNET LAB -->
+    <section id="panel-pay" class="tab-view hidden">
+      <div class="instrument-head">
+        <div>
+          <div class="eyebrow" data-i18n="payEyebrow">SOLANA PAY QR CHIA BILL VN &amp; PHÒNG THÍ NGHIỆM DEVNET</div>
+          <h1 class="instrument-title" data-i18n="payTitle">Tạo mã QR Solana Pay theo VNĐ &amp; test Airdrop trực tiếp trên Devnet</h1>
+          <p class="instrument-desc" data-i18n="payDesc">Tạo QR chuẩn đặc tả Solana Pay bằng thuật toán ISO 18004 chạy 100% cục bộ (không qua server trung gian) kèm bộ chuyển đổi VNĐ ↔ USDC/SOL và kiểm thử Faucet Devnet.</p>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="panel">
+          <div class="form-grid">
+            <div class="field full">
+              <label for="pay-recipient" data-i18n="payRecipient">Địa chỉ ví nhận (Solana)</label>
+              <div class="input-row">
+                <input id="pay-recipient" type="text" value="86xCnPeV69n6t3DnyGvkKobf9FdN2H9oiVDdaMpo2MMY" spellcheck="false" />
+                <button id="btn-gen-ephemeral" class="action-btn secondary" type="button" data-i18n="btnGenWallet">Tạo ví test ngẫu nhiên</button>
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="pay-asset" data-i18n="payCurrency">Tài sản thanh toán</label>
+              <select id="pay-asset">
+                <option value="USDC">USDC (Mainnet SPL)</option>
+                <option value="SOL">SOL (Native)</option>
+                <option value="PYUSD">PYUSD (Token-2022)</option>
+                <option value="USDC_DEV">USDC (Devnet Test)</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label for="pay-rate" data-i18n="payRate">Tỷ giá tham khảo (VNĐ / 1 đơn vị)</label>
+              <input id="pay-rate" type="number" value="25400" min="1" step="100" />
+            </div>
+
+            <div class="field">
+              <label for="pay-vnd" data-i18n="payVndTotal">Tổng hóa đơn (VNĐ)</label>
+              <input id="pay-vnd" type="number" value="480000" min="1000" step="10000" />
+            </div>
+
+            <div class="field">
+              <label for="pay-split" data-i18n="paySplit">Chia cho (người)</label>
+              <input id="pay-split" type="number" value="4" min="1" max="50" step="1" />
+            </div>
+
+            <div class="field">
+              <label for="pay-label" data-i18n="payLabel">Tên cửa hàng / Nhóm</label>
+              <input id="pay-label" type="text" value="Build Station VN Coffee" />
+            </div>
+
+            <div class="field">
+              <label for="pay-message" data-i18n="payMessage">Lời nhắn giao dịch</label>
+              <input id="pay-message" type="text" value="Chia bill cafe Winter Challenge" />
+            </div>
+          </div>
+
+          <div style="margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border);">
+            <div class="eyebrow" data-i18n="devnetLabTitle">Kiểm Thử Faucet &amp; Xác Nhận On-Chain (Devnet)</div>
+            <p class="instrument-desc" style="margin-bottom: 12px;" data-i18n="devnetLabDesc">Bấm yêu cầu 1 SOL thử nghiệm từ Solana Devnet Faucet — công cụ tự theo dõi số dư và chữ ký giao dịch ngay trên chuỗi.</p>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+              <button id="btn-devnet-airdrop" class="action-btn" type="button" data-i18n="btnAirdrop">Xin 1 SOL Devnet &amp; Theo Dõi</button>
+              <button id="btn-devnet-balance" class="action-btn secondary" type="button" data-i18n="btnCheckBal">Kiểm tra số dư ngay</button>
+            </div>
+            <div id="devnet-status" style="margin-top: 12px;"></div>
+          </div>
+        </div>
+
+        <div class="panel" style="display: flex; flex-direction: column; justify-content: space-between;">
+          <div>
+            <div class="panel-head">
+              <span class="panel-title">Solana Pay QR (ISO/IEC 18004)</span>
+              <span id="qr-meta-badge" class="badge safe">v5 · ECC-M</span>
+            </div>
+            <div id="qr-stage" class="qr-stage"></div>
+            <div style="text-align: center; margin-bottom: 14px;">
+              <div class="kpi-label" data-i18n="perPerson">Mỗi người trả</div>
+              <div id="pay-computed-amount" class="kpi-value" style="color: var(--mint);">4.7244 USDC</div>
+              <div id="pay-computed-vnd" class="kpi-sub">120,000 VNĐ / người</div>
+            </div>
+            <pre id="pay-uri-preview" class="code-block" style="white-space: pre-wrap; word-break: break-all;"></pre>
+          </div>
+          <div style="display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap;">
+            <button id="btn-copy-uri" class="action-btn" style="flex: 1;" type="button" data-i18n="btnCopyUri">Chép link Solana Pay</button>
+            <button id="btn-download-qr" class="action-btn secondary" type="button" data-i18n="btnDownloadSvg">Tải mã QR (.SVG)</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 5: BUILDER NOTES -->
+    <section id="panel-notes" class="tab-view hidden">
+      <div class="instrument-head">
+        <div>
+          <div class="eyebrow" data-i18n="notesEyebrow">NHẬT KÝ KỸ THUẬT · BUILD STATION: WINTER CHALLENGE</div>
+          <h1 class="instrument-title" data-i18n="notesTitle">4 bài học thực chiến khi xây công cụ bảo mật Solana thuần trình duyệt</h1>
+          <p class="instrument-desc" data-i18n="notesDesc">Ghi chép trung thực các vấn đề kỹ thuật gặp phải, cách khắc phục và kiến thức mà bất kỳ builder Solana nào cũng có thể áp dụng ngay.</p>
+        </div>
+      </div>
+      <div id="notes-content"></div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div>
+      <strong>SolShield VN</strong> · Built for <a href="https://vn.superteam.fun/winter-challenge/" target="_blank" rel="noopener">Superteam Vietnam Build Station: Winter Challenge</a> · MIT Open Source
+    </div>
+    <div class="mono">
+      Zero npm bloat · Pure Browser ESM + Live Solana RPC · <a href="https://github.com/giapquang2007-ctrl/solshield-vn" target="_blank" rel="noopener">GitHub Repo</a>
+    </div>
+  </footer>
+
+  <!-- RPC Config Modal -->
+  <div id="rpc-modal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal">
+      <div class="panel-head">
+        <span class="panel-title" data-i18n="modalTitle">Cấu Hình Node RPC &amp; Trạng Thái Failover</span>
+        <button id="btn-close-modal" class="pill-btn" type="button">✕</button>
+      </div>
+      <p class="instrument-desc" style="margin-bottom: 12px;" data-i18n="modalDesc">Mặc định SolShield tự động xoay vòng PublicNode → Solana Official → dRPC khi gặp lỗi giới hạn 429/403. Bạn có thể dán URL RPC riêng (Helius, QuickNode, Triton...) tại đây.</p>
+      <div class="field full" style="margin-bottom: 12px;">
+        <label for="input-custom-rpc">Custom HTTPS RPC URL (optional)</label>
+        <input id="input-custom-rpc" type="url" placeholder="https://mainnet.helius-rpc.com/?api-key=..." />
+      </div>
+      <div style="display: flex; gap: 8px; margin-bottom: 14px;">
+        <button id="btn-save-rpc" class="action-btn" type="button" data-i18n="modalSave">Lưu &amp; Kiểm tra kết nối</button>
+        <button id="btn-reset-rpc" class="action-btn secondary" type="button" data-i18n="modalReset">Dùng mặc định</button>
+      </div>
+      <div id="rpc-failover-box"></div>
+    </div>
+  </div>
+
+  <script type="module" src="./src/app.js"></script>
+</body>
+</html>
