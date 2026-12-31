@@ -434,9 +434,13 @@ function renderTokenReport(report) {
     <div class="panel">
       <div class="panel-head">
         <span class="panel-title">${esc(t('holdersTitle'))}</span>
-        <span class="mono" style="font-size:12px;color:var(--text-dim);">
-          Top 1: ${risk.concentration.top1Pct.toFixed(1)}% · Top 5: ${risk.concentration.top5Pct.toFixed(1)}% · Top 10: ${risk.concentration.top10Pct.toFixed(1)}%
-        </span>
+        <span class="mono" style="font-size:12px;color:var(--text-dim);">${
+          risk.topHolders.length > 0
+            ? `Top 1: ${risk.concentration.top1Pct.toFixed(1)}% · Top 5: ${risk.concentration.top5Pct.toFixed(1)}% · Top 10: ${risk.concentration.top10Pct.toFixed(1)}%`
+            : state.lang === 'vi'
+            ? 'Public RPC chặn secondary index · Dùng Custom RPC hoặc Devnet'
+            : 'Restricted on public RPC · Use Custom RPC or Devnet'
+        }</span>
       </div>
       ${holdersHtml}
     </div>
@@ -463,18 +467,39 @@ async function scanWallet(walletAddress) {
   $('btn-scan-wallet').disabled = true;
 
   try {
-    const [balRes, legacyRes, t22Res] = await Promise.all([
+    const [balRes, sigsRes] = await Promise.all([
       rpc.getBalance(clean),
-      rpc.getParsedTokenAccountsByOwner(clean, PROGRAM_IDS.SPL_TOKEN),
-      rpc.getParsedTokenAccountsByOwner(clean, PROGRAM_IDS.TOKEN_2022).catch(() => ({ value: [] })),
+      rpc.getSignaturesForAddress(clean, 5).catch(() => []),
     ]);
+
+    let legacyAccounts = [];
+    let token2022Accounts = [];
+    let tokenIndexRestricted = false;
+    let tokenIndexError = '';
+
+    try {
+      const [legacyRes, t22Res] = await Promise.all([
+        rpc.getParsedTokenAccountsByOwner(clean, PROGRAM_IDS.SPL_TOKEN),
+        rpc.getParsedTokenAccountsByOwner(clean, PROGRAM_IDS.TOKEN_2022).catch(() => ({ value: [] })),
+      ]);
+      legacyAccounts = legacyRes?.value || [];
+      token2022Accounts = t22Res?.value || [];
+    } catch (tokenErr) {
+      tokenIndexRestricted = true;
+      tokenIndexError = tokenErr?.message || 'HTTP 403 secondary index restricted on public RPC';
+    }
 
     const report = analyzeWalletAccounts(
       clean,
       balRes?.value ?? 0,
-      legacyRes?.value || [],
-      t22Res?.value || []
+      legacyAccounts,
+      token2022Accounts
     );
+    report.tokenIndexRestricted = tokenIndexRestricted;
+    report.tokenIndexError = tokenIndexError;
+    report.recentSignatures = Array.isArray(sigsRes) ? sigsRes : [];
+    report.network = state.network;
+
     state.lastWalletReport = report;
     state.walletFilter = 'all';
     renderWalletReport(report);
@@ -541,30 +566,108 @@ function renderWalletReport(report) {
           })
           .join('');
 
+  const restrictedNotice = report.tokenIndexRestricted
+    ? `<div class="panel" style="margin-bottom:18px;border-color:rgba(245,158,11,0.38);background:linear-gradient(180deg,rgba(245,158,11,0.08),rgba(13,17,24,0.95));">
+        <div class="panel-head" style="margin-bottom:10px;">
+          <span class="panel-title" style="color:var(--amber);">⚡ ${
+            state.lang === 'vi'
+              ? 'Public Mainnet RPC hạn chế lệnh getTokenAccountsByOwner (HTTP 403)'
+              : 'Public Mainnet RPC restricts getTokenAccountsByOwner (HTTP 403)'
+          }</span>
+          <span class="badge medium">LIVE RPC TELEMETRY</span>
+        </div>
+        <p class="instrument-desc" style="max-width:none;margin-bottom:12px;">
+          ${
+            state.lang === 'vi'
+              ? 'Số dư SOL gốc và lịch sử giao dịch gần nhất đã tải trực tiếp thành công bên dưới. Riêng lệnh quét toàn bộ Token Accounts bị PublicNode / Solana Official khóa trên trình duyệt Mainnet để chống quá tải. Bạn có thể chuyển nhanh sang Devnet để test quét full Token Accounts miễn phí hoặc dán URL RPC free (Helius / QuickNode).'
+              : 'Live SOL balance and recent transactions loaded cleanly below. Public Mainnet nodes block browser secondary-index scans (getTokenAccountsByOwner) with HTTP 403. Switch to Devnet for instant full token-account + rent-lock auditing, or paste a free Helius/QuickNode RPC URL.'
+          }
+        </p>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;">
+          <button id="btn-try-devnet-wallet" class="action-btn" type="button">${
+            state.lang === 'vi'
+              ? 'Thử Quét Full Token & Rent trên Devnet'
+              : 'Run Full Token & Rent Scan on Devnet'
+          }</button>
+          <button id="btn-open-rpc-from-wallet" class="action-btn secondary" type="button">${
+            state.lang === 'vi' ? 'Dán Free RPC riêng (Helius / QuickNode)' : 'Configure Custom Mainnet RPC'
+          }</button>
+        </div>
+      </div>`
+    : '';
+
+  const recentTxPanel =
+    Array.isArray(report.recentSignatures) && report.recentSignatures.length > 0
+      ? `<div class="panel" style="margin-bottom:18px;">
+          <div class="panel-head">
+            <span class="panel-title">${
+              state.lang === 'vi' ? 'Giao Dịch On-Chain Gần Nhất Của Ví' : 'Recent On-Chain Wallet Activity'
+            }</span>
+            <span class="mono" style="font-size:12px;color:var(--text-muted);">${report.recentSignatures.length} latest txs</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Signature</th><th>Slot</th><th>Status</th><th>Action</th></tr></thead>
+              <tbody>
+                ${report.recentSignatures
+                  .map(
+                    (s) => `<tr>
+                      <td class="mono"><a href="${explorerUrl('tx', s.signature)}" target="_blank" rel="noopener">${esc(shortAddr(s.signature, 8, 8))}</a></td>
+                      <td class="mono">${s.slot}</td>
+                      <td><span class="badge ${s.err ? 'critical' : 'safe'}">${s.err ? 'ERR' : 'OK'}</span></td>
+                      <td><button class="preset-chip" style="padding:3px 8px;font-size:11px;" data-decode-sig="${esc(s.signature)}">${
+                        state.lang === 'vi' ? 'Giải mã CPI →' : 'Decode CPI →'
+                      }</button></td>
+                    </tr>`
+                  )
+                  .join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>`
+      : '';
+
   $('wallet-result').innerHTML = `
     ${delegateBanner}
+    ${restrictedNotice}
     <div class="kpi-strip">
       <div class="kpi-card">
         <div class="kpi-label">${esc(t('walletSolBal'))}</div>
         <div class="kpi-value">${report.solBalance.toFixed(4)} SOL</div>
-        <div class="kpi-sub mono">${report.totalTokenAccounts} token accounts (${report.legacyCount} SPL · ${report.token2022Count} T22)</div>
+        <div class="kpi-sub mono">${
+          report.tokenIndexRestricted
+            ? (state.lang === 'vi' ? 'Số dư SOL on-chain xác thực' : 'Verified live on-chain SOL')
+            : `${report.totalTokenAccounts} token accounts (${report.legacyCount} SPL · ${report.token2022Count} T22)`
+        }</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">${esc(t('walletReclaim'))}</div>
-        <div class="kpi-value" style="color:var(--mint)">${report.reclaimableSol.toFixed(5)} SOL</div>
-        <div class="kpi-sub">${report.emptyCount} ${state.lang === 'vi' ? 'ví rỗng' : 'empty ATAs'} · ~${solVndEst.toLocaleString('en-US')} VNĐ</div>
+        <div class="kpi-value" style="color:var(--mint)">${
+          report.tokenIndexRestricted ? '—' : `${report.reclaimableSol.toFixed(5)} SOL`
+        }</div>
+        <div class="kpi-sub">${
+          report.tokenIndexRestricted
+            ? (state.lang === 'vi' ? 'Cần Devnet hoặc Custom RPC' : 'Requires Devnet or Custom RPC')
+            : `${report.emptyCount} ${state.lang === 'vi' ? 'ví rỗng' : 'empty ATAs'} · ~${solVndEst.toLocaleString('en-US')} VNĐ`
+        }</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">${esc(t('walletDelegates'))}</div>
-        <div class="kpi-value" style="color:${report.delegatedCount > 0 ? 'var(--crimson)' : 'var(--mint)'}">${report.delegatedCount}</div>
-        <div class="kpi-sub">${report.frozenCount} frozen accounts</div>
+        <div class="kpi-value" style="color:${report.delegatedCount > 0 ? 'var(--crimson)' : 'var(--mint)'}">${
+          report.tokenIndexRestricted ? '—' : report.delegatedCount
+        }</div>
+        <div class="kpi-sub">${report.tokenIndexRestricted ? 'SPL + Token-2022' : `${report.frozenCount} frozen accounts`}</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">${esc(t('walletHygiene'))}</div>
-        <div class="kpi-value" style="color:${hygieneColor}">${report.hygieneScore} / 100</div>
+        <div class="kpi-value" style="color:${report.tokenIndexRestricted ? 'var(--sky)' : hygieneColor}">${
+          report.tokenIndexRestricted ? 'LIVE' : `${report.hygieneScore} / 100`
+        }</div>
         <div class="kpi-sub mono">${esc(shortAddr(report.walletAddress, 6, 6))}</div>
       </div>
     </div>
+
+    ${recentTxPanel}
 
     ${
       report.cleanupCommands.length > 0
@@ -578,7 +681,10 @@ function renderWalletReport(report) {
         : ''
     }
 
-    <div class="panel">
+    ${
+      report.tokenIndexRestricted
+        ? ''
+        : `<div class="panel">
       <div class="panel-head">
         <span class="panel-title">SPL &amp; Token-2022 Accounts (${filtered.length})</span>
         <div class="seg">
@@ -603,8 +709,37 @@ function renderWalletReport(report) {
           <tbody>${rowsHtml}</tbody>
         </table>
       </div>
-    </div>
+    </div>`
+    }
   `;
+
+  const devnetBtn = $('btn-try-devnet-wallet');
+  if (devnetBtn) {
+    devnetBtn.addEventListener('click', () => {
+      setNetwork('devnet');
+      const devWallet = SAMPLE_WALLETS.devnet[0].resolved;
+      $('input-wallet').value = devWallet;
+      scanWallet(devWallet);
+    });
+  }
+
+  const rpcWalletBtn = $('btn-open-rpc-from-wallet');
+  if (rpcWalletBtn) {
+    rpcWalletBtn.addEventListener('click', () => {
+      $('input-custom-rpc').value = state.customRpc;
+      updateTelemetryUi(rpc.getTelemetry());
+      $('rpc-modal').classList.add('open');
+    });
+  }
+
+  $('wallet-result').querySelectorAll('[data-decode-sig]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const sig = btn.getAttribute('data-decode-sig');
+      switchTab('tx');
+      $('input-tx').value = sig;
+      inspectTransaction(sig);
+    });
+  });
 
   const copyCliBtn = $('btn-copy-cli');
   if (copyCliBtn) {
